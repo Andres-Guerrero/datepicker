@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Datepicker Component Spec</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #f4f6f8; }
+    #root { min-height: 100vh; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <script type="text/babel">
+    const { useState, useRef, useEffect } = React;
+
+    const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+    const WD = ["Su","Mo","Tu","We","Th","Fr","Sa"];
+    const TODAY = new Date(2026, 4, 19);
+
+    const dim = (y, m) => new Date(y, m + 1, 0).getDate();
+    const fdo = (y, m) => new Date(y, m, 1).getDay();
+    const same = (a, b) => !!(a && b && a.toDateString() === b.toDateString());
+    const inR = (d, s, e) => !!(d && s && e && d > s && d < e);
+    const fmt = d => d ? `${(d.getMonth()+1).toString().padStart(2,'0')}/${d.getDate().toString().padStart(2,'0')}/${d.getFullYear()}` : '';
+    const adjM = (y, m, dir) => { let nm = m + dir, ny = y; if (nm < 0) { nm = 11; ny--; } if (nm > 11) { nm = 0; ny++; } return { y: ny, m: nm }; };
+    const nextM = (y, m) => m === 11 ? { y: y + 1, m: 0 } : { y, m: m + 1 };
+
+    const ORDER_PRESETS = [
+      { l: "All Orders", v: "all" }, { l: "Last 7 Days", v: "last7" },
+      { l: "This Month", v: "thisMonth" }, { l: "Last Month", v: "lastMonth" },
+      { l: "Last 3 Months", v: "last3" }, { l: "Last 6 Months", v: "last6" },
+      { l: "Custom Range", v: "custom" },
+    ];
+    const INV_PRESETS = [
+      { l: "This Month", v: "thisMonth" }, { l: "Last Month", v: "lastMonth" },
+      { l: "Last 90 Days", v: "last90" }, { l: "This Year", v: "thisYear" },
+      { l: "Last Year", v: "lastYear" }, { l: "Today", v: "today" },
+      { l: "Last 7 Days", v: "last7" }, { l: "Custom Range", v: "custom" },
+    ];
+
+    function getPresetRange(v) {
+      const e = new Date(TODAY), [y, mo, d] = [TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate()];
+      if (v === "last7") return { s: new Date(y, mo, d - 6), e };
+      if (v === "today") return { s: new Date(y, mo, d), e: new Date(y, mo, d) };
+      if (v === "thisMonth") return { s: new Date(y, mo, 1), e };
+      if (v === "lastMonth") return { s: new Date(y, mo - 1, 1), e: new Date(y, mo, 0) };
+      if (v === "last3") return { s: new Date(y, mo - 3, d), e };
+      if (v === "last6") return { s: new Date(y, mo - 6, d), e };
+      if (v === "last90") return { s: new Date(y, mo, d - 90), e };
+      if (v === "thisYear") return { s: new Date(y, 0, 1), e };
+      if (v === "lastYear") return { s: new Date(y - 1, 0, 1), e: new Date(y - 1, 11, 31) };
+      return { s: null, e: null };
+    }
+
+    function useClickOutside(ref, cb) {
+      useEffect(() => {
+        const h = e => { if (ref.current && !ref.current.contains(e.target)) cb(); };
+        document.addEventListener("mousedown", h);
+        return () => document.removeEventListener("mousedown", h);
+      }, []);
+    }
+
+    // ─── Calendar ─────────────────────────────────────────────────────────────
+    function Cal({ year, month, selS, selE, onClick, onHover, hover, onNav, noPrev, noNext }) {
+      const days = dim(year, month), fd = fdo(year, month);
+      const cells = Array(fd).fill(null);
+      for (let i = 1; i <= days; i++) cells.push(new Date(year, month, i));
+
+      return (
+        <div style={{ width: "100%" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 10 }}>
+            <button onClick={() => onNav(-1)} style={{ ...navBtn, visibility: noPrev ? "hidden" : "visible" }}>‹</button>
+            <span style={{ fontSize: 13, fontWeight: 600, color: "#1B2B3B" }}>{MONTHS[month]} {year}</span>
+            <button onClick={() => onNav(1)} style={{ ...navBtn, visibility: noNext ? "hidden" : "visible" }}>›</button>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(7,1fr)", gap: 1 }}>
+            {WD.map(w => <div key={w} style={{ textAlign: "center", fontSize: 10, fontWeight: 700, color: "#888", paddingBottom: 5, letterSpacing: .4 }}>{w}</div>)}
+            {cells.map((date, i) => {
+              if (!date) return <div key={i} />;
+              const isS = same(date, selS), isE = same(date, selE);
+              const inRange = inR(date, selS, selE);
+              const isHov = !selE && hover && selS && date > selS && date <= hover;
+              const isTd = same(date, TODAY);
+              let bg = "transparent";
+              if (inRange || isHov) bg = "rgba(0,120,171,0.12)";
+              if (isS && !isE) bg = "linear-gradient(to right, transparent 50%, rgba(0,120,171,0.12) 50%)";
+              if (isE && !isS) bg = "linear-gradient(to left, transparent 50%, rgba(0,120,171,0.12) 50%)";
+              if (isS && isE) bg = "transparent";
+              return (
+                <div key={i}
+                  onClick={() => onClick(date)}
+                  onMouseEnter={() => onHover && onHover(date)}
+                  style={{ background: bg, cursor: "pointer", textAlign: "center" }}>
+                  <span style={{
+                    display: "block", width: 26, height: 26, lineHeight: "26px",
+                    borderRadius: "50%", margin: "1px auto", fontSize: 12,
+                    fontWeight: isTd ? 700 : 400,
+                    background: (isS || isE) ? "#0078AB" : "transparent",
+                    color: (isS || isE) ? "white" : isTd ? "#0078AB" : "#333",
+                    border: isTd && !isS && !isE ? "1.5px solid #0078AB" : "none",
+                  }}>{date.getDate()}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    const navBtn = {
+      background: "white", border: "1px solid #ddd", width: 26, height: 26,
+      borderRadius: 4, cursor: "pointer", fontSize: 16, color: "#666",
+      display: "flex", alignItems: "center", justifyContent: "center", lineHeight: 1,
+    };
+
+    // ─── Icons ────────────────────────────────────────────────────────────────
+    const CalIcon = () => (
+      <svg width={14} height={14} viewBox="0 0 16 16" fill="none" style={{ flexShrink: 0, color: "currentColor" }}>
+        <rect x={1} y={2} width={14} height={13} rx={2} stroke="currentColor" strokeWidth={1.5} />
+        <path d="M1 6h14" stroke="currentColor" strokeWidth={1.5} />
+        <path d="M5 1v2M11 1v2" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" />
+      </svg>
+    );
+    const ChevDown = () => (
+      <svg width={10} height={10} viewBox="0 0 12 12" fill="none" style={{ flexShrink: 0 }}>
+        <path d="M2 4l4 4 4-4" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" fill="none" />
+      </svg>
+    );
+
+    // ─── Desktop Single Date Picker ───────────────────────────────────────────
+    function DeskSingle({ label = "MM/DD/YYYY" }) {
+      const [open, setOpen] = useState(false);
+      const [sel, setSel] = useState(null);
+      const [y, setY] = useState(TODAY.getFullYear());
+      const [m, setM] = useState(TODAY.getMonth());
+      const ref = useRef();
+      useClickOutside(ref, () => setOpen(false));
+      const nav = d => { const r = adjM(y, m, d); setY(r.y); setM(r.m); };
+
+      return (
+        <div ref={ref} style={{ position: "relative", display: "inline-block" }}>
+          <div onClick={() => setOpen(o => !o)} style={diStyle}>
+            <CalIcon />
+            <span style={{ flex: 1, fontSize: 13, color: sel ? "#1B2B3B" : "#999" }}>{sel ? fmt(sel) : label}</span>
+            <ChevDown />
+          </div>
+          {open && (
+            <div style={{ ...popBase, minWidth: 240, padding: 14 }}>
+              <Cal year={y} month={m} selS={sel} selE={null}
+                onClick={d => { setSel(d); setOpen(false); }} onNav={nav} />
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // ─── Desktop Date Range Picker — Option A ────────────────────────────────
+    function DeskRange({ presets = ORDER_PRESETS }) {
+      const [open, setOpen] = useState(false);
+      const [selP, setSelP] = useState("all"), [selS, setSelS] = useState(null), [selE, setSelE] = useState(null);
+      const [pp, setPP] = useState("all"), [ps, setPS] = useState(null), [pe, setPE] = useState(null);
+      const [hov, setHov] = useState(null);
+      const [y, setY] = useState(TODAY.getFullYear()), [m, setM] = useState(TODAY.getMonth());
+      const ref = useRef();
+      useClickOutside(ref, () => setOpen(false));
+
+      const openIt = () => { setPP(selP); setPS(selS); setPE(selE); setOpen(true); };
+      const pickPreset = v => { setPP(v); if (v !== "custom") { const r = getPresetRange(v); setPS(r.s); setPE(r.e); } else { setPS(null); setPE(null); } };
+      const clickDate = d => {
+        if (pp !== "custom") { setPP("custom"); setPS(d); setPE(null); }
+        else if (!ps || (ps && pe)) { setPS(d); setPE(null); }
+        else { if (d < ps) { setPE(ps); setPS(d); } else setPE(d); }
+      };
+      const nav = d => { const r = adjM(y, m, d); setY(r.y); setM(r.m); };
+      const sm = nextM(y, m);
+      const apply = () => { setSelP(pp); setSelS(ps); setSelE(pe); setOpen(false); };
+      const txt = selP === "all" ? "All Orders" : (selS && selE ? `${fmt(selS)} – ${fmt(selE)}` : "Select range");
+
+      return (
+        <div ref={ref} style={{ position: "relative", display: "inline-block" }}>
+          <div onClick={openIt} style={diStyle}>
+            <CalIcon />
+            <span style={{ flex: 1, fontSize: 13, color: "#1B2B3B" }}>{txt}</span>
+            <ChevDown />
+          </div>
+          {open && (
+            <div style={{ ...popBase, display: "flex", minWidth: 600, padding: 0, overflow: "hidden" }}>
+              <div style={{ width: 148, borderRight: "1px solid #eee", padding: 12, background: "#f9f9f9", flexShrink: 0 }}>
+                <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: .8, textTransform: "uppercase", color: "#999", marginBottom: 8 }}>Date range</div>
+                {presets.map(p => (
+                  <div key={p.v} onClick={() => pickPreset(p.v)}
+                    style={{ padding: "6px 8px", borderRadius: 4, cursor: "pointer", fontSize: 12, color: pp === p.v ? "#0078AB" : "#333", background: pp === p.v ? "#deeef7" : "transparent", fontWeight: pp === p.v ? 600 : 400, marginBottom: 1 }}>
+                    {p.l}
+                  </div>
+                ))}
+              </div>
+              <div style={{ flex: 1, display: "flex", flexDirection: "column" }}>
+                <div style={{ display: "flex", gap: 18, padding: 14 }}>
+                  <div style={{ width: 192 }}><Cal year={y} month={m} selS={ps} selE={pe} onClick={clickDate} onHover={setHov} hover={hov} onNav={nav} noNext /></div>
+                  <div style={{ width: 192 }}><Cal year={sm.y} month={sm.m} selS={ps} selE={pe} onClick={clickDate} onHover={setHov} hover={hov} onNav={nav} noPrev /></div>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 14px", borderTop: "1px solid #eee", background: "#f9f9f9" }}>
+                  <span style={{ fontSize: 11, color: "#888" }}>
+                    {ps && pe ? `${fmt(ps)} – ${fmt(pe)}` : ps ? `${fmt(ps)} → …` : "Select a range or choose a preset"}
+                  </span>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button onClick={() => setOpen(false)} style={cancelBtn}>Cancel</button>
+                    <button onClick={apply} style={applyBtn}>Apply</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // ─── Desktop Date Range Picker — Option B (progressive disclosure) ────────
+    function DeskRangeB({ presets = ORDER_PRESETS }) {
+      const [open, setOpen] = useState(false);
+      const [selP, setSelP] = useState("all"), [selS, setSelS] = useState(null), [selE, setSelE] = useState(null);
+      const [pp, setPP] = useState("all"), [ps, setPS] = useState(null), [pe, setPE] = useState(null);
+      const [hov, setHov] = useState(null);
+      const [step, setStep] = useState("list");
+      const [y, setY] = useState(TODAY.getFullYear()), [m, setM] = useState(TODAY.getMonth());
+      const ref = useRef();
+      useClickOutside(ref, () => { setOpen(false); setStep("list"); });
+
+      const openIt = () => { setPP(selP); setPS(selS); setPE(selE); setStep(selP === "custom" ? "calendar" : "list"); setOpen(true); };
+      const pickPreset = v => {
+        if (v === "custom") { setPP("custom"); setPS(null); setPE(null); setStep("calendar"); return; }
+        setPP(v); const r = getPresetRange(v); setPS(r.s); setPE(r.e);
+      };
+      const clickDate = d => {
+        if (!ps || (ps && pe)) { setPS(d); setPE(null); }
+        else { if (d < ps) { setPE(ps); setPS(d); } else setPE(d); }
+      };
+      const nav = d => { const r = adjM(y, m, d); setY(r.y); setM(r.m); };
+      const sm = nextM(y, m);
+      const apply = () => { setSelP(pp); setSelS(ps); setSelE(pe); setOpen(false); setStep("list"); };
+      const cancel = () => { setOpen(false); setStep("list"); };
+      const backToList = () => { setPP(selP); setPS(selS); setPE(selE); setStep("list"); };
+      const txt = selP === "all" ? "All Orders" : (selS && selE ? `${fmt(selS)} – ${fmt(selE)}` : "Select range");
+
+      return (
+        <div ref={ref} style={{ position: "relative", display: "inline-block" }}>
+          <div onClick={openIt} style={diStyle}>
+            <CalIcon />
+            <span style={{ flex: 1, fontSize: 13, color: "#1B2B3B" }}>{txt}</span>
+            <ChevDown />
+          </div>
+          {open && step === "list" && (
+            <div style={{ ...popBase, minWidth: 210, padding: 0, overflow: "hidden" }}>
+              <div style={{ padding: "10px 12px 6px", fontSize: 10, fontWeight: 700, letterSpacing: .8, textTransform: "uppercase", color: "#999" }}>Date range</div>
+              {presets.map(p => (
+                <div key={p.v} onClick={() => pickPreset(p.v)}
+                  style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 12px", cursor: "pointer", fontSize: 13, color: pp === p.v ? "#0078AB" : "#333", background: pp === p.v ? "#deeef7" : "transparent", fontWeight: pp === p.v ? 600 : 400 }}>
+                  <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ width: 14, height: 14, borderRadius: "50%", border: `1.5px solid ${pp === p.v ? "#0078AB" : "#ccc"}`, background: "white", flexShrink: 0, display: "inline-block", ...(pp === p.v ? { borderWidth: 4 } : {}) }} />
+                    {p.l}
+                  </span>
+                  {p.v === "custom" && <span style={{ fontSize: 12, color: "#bbb" }}>›</span>}
+                </div>
+              ))}
+              <div style={{ padding: "10px 12px", borderTop: "1px solid #eee", display: "flex", justifyContent: "flex-end", gap: 6 }}>
+                <button onClick={cancel} style={cancelBtn}>Cancel</button>
+                <button onClick={apply} style={applyBtn}>Apply</button>
+              </div>
+            </div>
+          )}
+          {open && step === "calendar" && (
+            <div style={{ ...popBase, display: "flex", flexDirection: "column", minWidth: 460, padding: 0, overflow: "hidden" }}>
+              <div style={{ padding: "10px 14px", borderBottom: "1px solid #eee", background: "#f9f9f9" }}>
+                <button onClick={backToList} style={{ background: "none", border: "none", color: "#0078AB", fontSize: 12, cursor: "pointer", fontFamily: "inherit", fontWeight: 600, padding: 0 }}>
+                  ‹ Back to presets
+                </button>
+              </div>
+              <div style={{ display: "flex", gap: 18, padding: 14 }}>
+                <div style={{ width: 192 }}><Cal year={y} month={m} selS={ps} selE={pe} onClick={clickDate} onHover={setHov} hover={hov} onNav={nav} noNext /></div>
+                <div style={{ width: 192 }}><Cal year={sm.y} month={sm.m} selS={ps} selE={pe} onClick={clickDate} onHover={setHov} hover={hov} onNav={nav} noPrev /></div>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 14px", borderTop: "1px solid #eee", background: "#f9f9f9" }}>
+                <span style={{ fontSize: 11, color: "#888" }}>
+                  {ps && pe ? `${fmt(ps)} – ${fmt(pe)}` : ps ? `${fmt(ps)} → …` : "Click a start date"}
+                </span>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button onClick={backToList} style={cancelBtn}>Cancel</button>
+                  <button onClick={apply} style={{ ...applyBtn, opacity: ps && pe ? 1 : .5 }}>Apply</button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // ─── Mobile: Single Date ──────────────────────────────────────────────────
+    function MobSingle({ onClose, onSelect }) {
+      const [sel, setSel] = useState(null);
+      const [y, setY] = useState(TODAY.getFullYear()), [m, setM] = useState(TODAY.getMonth());
+      const nav = d => { const r = adjM(y, m, d); setY(r.y); setM(r.m); };
+      return (
+        <div style={mobOverlay}>
+          <div style={mobHeader}>
+            <button onClick={onClose} style={mobBack}>‹ Back</button>
+            <span style={mobTitle}>Select date</span>
+            <button onClick={() => { onSelect(sel); onClose(); }} style={{ ...mobBack, fontWeight: 700 }}>Done</button>
+          </div>
+          <div style={{ flex: 1, overflowY: "auto", padding: 14 }}>
+            <Cal year={y} month={m} selS={sel} selE={null} onClick={setSel} onNav={nav} />
+          </div>
+          <div style={mobFooter}>
+            <button onClick={() => { if (sel) { onSelect(sel); onClose(); } }}
+              style={{ ...applyBtn, width: "100%", padding: 11, fontSize: 13, opacity: sel ? 1 : .5 }}>
+              {sel ? `Confirm: ${fmt(sel)}` : "Select a date"}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // ─── Mobile: Date Range ───────────────────────────────────────────────────
+    function MobRange({ onClose, onApply, initPreset = "thisMonth", presets = ORDER_PRESETS }) {
+      const init = initPreset === "custom" ? "thisMonth" : initPreset;
+      const initR = getPresetRange(init);
+      const [preset, setPreset] = useState(initPreset === "custom" ? "custom" : initPreset);
+      const [s, setS] = useState(initR.s), [e, setE] = useState(initR.e);
+      const [hov, setHov] = useState(null);
+      const [y, setY] = useState(TODAY.getFullYear()), [m, setM] = useState(TODAY.getMonth());
+      const nav = d => { const r = adjM(y, m, d); setY(r.y); setM(r.m); };
+      const pickP = v => { setPreset(v); if (v !== "custom") { const r = getPresetRange(v); setS(r.s); setE(r.e); } else { setS(null); setE(null); } };
+      const clickD = d => {
+        if (preset !== "custom") { setPreset("custom"); setS(d); setE(null); }
+        else if (!s || (s && e)) { setS(d); setE(null); }
+        else { if (d < s) { setE(s); setS(d); } else setE(d); }
+      };
+      return (
+        <div style={mobOverlay}>
+          <div style={mobHeader}>
+            <button onClick={onClose} style={{ ...mobBack, fontSize: 17 }}>✕</button>
+            <span style={mobTitle}>Date range</span>
+            <div style={{ width: 40 }} />
+          </div>
+          <div style={{ flex: 1, overflowY: "auto", padding: 14 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginBottom: 14 }}>
+              {presets.map(p => (
+                <button key={p.v} onClick={() => pickP(p.v)} style={{
+                  padding: "4px 9px", borderRadius: 20, border: `1.5px solid ${preset === p.v ? "#0078AB" : "#ddd"}`,
+                  background: preset === p.v ? "#0078AB" : "white", color: preset === p.v ? "white" : "#333",
+                  fontSize: 11, cursor: "pointer", fontFamily: "inherit", fontWeight: preset === p.v ? 600 : 400,
+                }}>{p.l}</button>
+              ))}
+            </div>
+            <Cal year={y} month={m} selS={s} selE={e} onClick={clickD} onHover={setHov} hover={hov} onNav={nav} />
+            {(s || e) && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12, padding: "8px 10px", background: "#f5f5f5", borderRadius: 6 }}>
+                <div style={rangePill}>{s ? fmt(s) : "…"}</div>
+                <span style={{ color: "#999", fontSize: 14 }}>→</span>
+                <div style={rangePill}>{e ? fmt(e) : "…"}</div>
+              </div>
+            )}
+          </div>
+          <div style={mobFooter}>
+            <button onClick={() => { onApply(preset, s, e); onClose(); }} style={{ ...applyBtn, width: "100%", padding: 11, fontSize: 13 }}>Apply</button>
+          </div>
+        </div>
+      );
+    }
+
+    // ─── Mobile: Filter Modal ─────────────────────────────────────────────────
+    function MobFilter({ onClose }) {
+      const [view, setView] = useState("main");
+      const [dp, setDP] = useState("all"), [ds, setDS] = useState(null), [de, setDE] = useState(null);
+      const [sort, setSort] = useState("recent");
+      const [members, setMembers] = useState([]);
+      const SORT = [{ v: "recent", l: "Most recent" }, { v: "ordered", l: "Most ordered" }, { v: "brand", l: "Brand" }];
+      const MBS = ["Jake the Dog (me)", "Finn the Human", "Dee Dee", "Johnny Bravo"];
+      const tog = mb => setMembers(p => p.includes(mb) ? p.filter(x => x !== mb) : [...p, mb]);
+      const pickDP = v => { if (v === "custom") { setDP("custom"); setView("date"); return; } setDP(v); const r = getPresetRange(v); setDS(r.s); setDE(r.e); };
+      const dateApply = (preset, s, e) => { setDP(preset); setDS(s); setDE(e); setView("main"); };
+      const nf = [dp !== "all", sort !== "recent", members.length > 0].filter(Boolean).length;
+
+      return (
+        <div style={{ ...mobOverlay, overflow: "hidden", position: "absolute" }}>
+          <div style={{ ...slideView, transform: view === "main" ? "translateX(0)" : "translateX(-100%)" }}>
+            <div style={mobHeader}>
+              <div style={{ width: 40 }} />
+              <span style={mobTitle}>Filter & sort</span>
+              <button onClick={onClose} style={{ ...mobBack, fontSize: 17 }}>✕</button>
+            </div>
+            <div style={{ flex: 1, overflowY: "auto" }}>
+              <FilterSection label="Dates" onReset={() => pickDP("all")}>
+                {ORDER_PRESETS.filter(p => p.v !== "custom").map(p => (
+                  <RadioRow key={p.v} label={p.l} checked={dp === p.v} onClick={() => pickDP(p.v)} />
+                ))}
+                <div onClick={() => setView("date")}
+                  style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", cursor: "pointer", background: dp === "custom" ? "#deeef7" : "transparent" }}>
+                  <span style={{ ...radioDot, ...(dp === "custom" ? radioDotOn : {}) }} />
+                  <div style={{ flex: 1 }}>
+                    <span style={{ fontSize: 12, color: "#333" }}>Custom range</span>
+                    {dp === "custom" && ds && de && <div style={{ fontSize: 10, color: "#0078AB", marginTop: 1 }}>{fmt(ds)} – {fmt(de)}</div>}
+                  </div>
+                  <span style={{ color: "#bbb", fontSize: 16 }}>›</span>
+                </div>
+              </FilterSection>
+              <FilterSection label="Sort" onReset={() => setSort("recent")}>
+                {SORT.map(o => <RadioRow key={o.v} label={o.l} checked={sort === o.v} onClick={() => setSort(o.v)} />)}
+              </FilterSection>
+              <FilterSection label="Placed by">
+                {MBS.map(mb => (
+                  <div key={mb} onClick={() => tog(mb)}
+                    style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", cursor: "pointer" }}>
+                    <span style={{ width: 15, height: 15, border: `1.5px solid ${members.includes(mb) ? "#0078AB" : "#ccc"}`, borderRadius: 3, background: members.includes(mb) ? "#0078AB" : "white", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, fontSize: 10, color: "white", fontWeight: 700 }}>
+                      {members.includes(mb) ? "✓" : ""}
+                    </span>
+                    <span style={{ fontSize: 12, color: "#333" }}>{mb}</span>
+                  </div>
+                ))}
+              </FilterSection>
+            </div>
+            <div style={{ ...mobFooter, display: "flex", gap: 8 }}>
+              <button onClick={() => { setDP("all"); setDS(null); setDE(null); setSort("recent"); setMembers([]); }}
+                style={{ ...cancelBtn, flex: 1, padding: "11px 0" }}>Clear all</button>
+              <button onClick={onClose} style={{ ...applyBtn, flex: 2, padding: 11, fontSize: 13 }}>
+                Apply filters{nf > 0 ? ` (${nf})` : ""}
+              </button>
+            </div>
+          </div>
+          <div style={{ ...slideView, transform: view === "date" ? "translateX(0)" : "translateX(100%)" }}>
+            {view === "date" && (
+              <MobRange
+                onClose={() => setView("main")}
+                onApply={dateApply}
+                initPreset={dp === "custom" ? "custom" : "thisMonth"}
+                presets={ORDER_PRESETS}
+              />
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    function FilterSection({ label, children, onReset }) {
+      return (
+        <div style={{ borderBottom: "1px solid #eee" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "9px 14px 5px", fontSize: 10, fontWeight: 700, letterSpacing: .7, textTransform: "uppercase", color: "#999" }}>
+            <span>{label}</span>
+            {onReset && <button onClick={onReset} style={{ background: "none", border: "none", color: "#0078AB", fontSize: 11, cursor: "pointer", fontFamily: "inherit", fontWeight: 600 }}>Reset</button>}
+          </div>
+          {children}
+        </div>
+      );
+    }
+
+    function RadioRow({ label, checked, onClick }) {
+      return (
+        <div onClick={onClick} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", cursor: "pointer", background: checked ? "#deeef7" : "transparent" }}>
+          <span style={{ ...radioDot, ...(checked ? radioDotOn : {}) }} />
+          <span style={{ fontSize: 12, color: "#333" }}>{label}</span>
+        </div>
+      );
+    }
+
+    const radioDot = { width: 15, height: 15, borderRadius: "50%", border: "1.5px solid #ccc", background: "white", flexShrink: 0, display: "inline-block" };
+    const radioDotOn = { borderColor: "#0078AB", borderWidth: 4 };
+
+    // ─── Phone Frame ──────────────────────────────────────────────────────────
+    function Phone({ children }) {
+      return (
+        <div style={{ width: 320, background: "#111", borderRadius: 36, padding: 10, boxShadow: "0 16px 48px rgba(0,0,0,.35)" }}>
+          <div style={{ width: 90, height: 14, background: "#111", borderRadius: "0 0 8px 8px", margin: "0 auto 2px" }} />
+          <div style={{ background: "white", borderRadius: 24, overflow: "hidden", height: 580, position: "relative", display: "flex", flexDirection: "column" }}>
+            <div style={{ background: "#f1f1f1", padding: "5px 8px", display: "flex", alignItems: "center", gap: 5, borderBottom: "1px solid #ddd", flexShrink: 0 }}>
+              <div style={{ display: "flex", gap: 3 }}>
+                {["#ff5f57", "#febc2e", "#28c840"].map(c => <span key={c} style={{ width: 6, height: 6, borderRadius: "50%", background: c, display: "block" }} />)}
+              </div>
+              <span style={{ fontSize: 9, color: "#666", background: "white", borderRadius: 3, padding: "2px 8px", flex: 1, textAlign: "center" }}>supplyhouse.com</span>
+            </div>
+            {children}
+          </div>
+        </div>
+      );
+    }
+
+    // ─── Desktop Demo Pages ───────────────────────────────────────────────────
+    function DeskSinglePage() {
+      return (
+        <div>
+          <div style={badge}>Scenario A — Single date</div>
+          <h2 style={demoH}>Select a specific date</h2>
+          <p style={demoSub}>Use case: delivery date, appointment. One calendar, no presets. Clicking a date selects and closes.</p>
+          <div style={demoCard}>
+            <div style={{ marginBottom: 16 }}>
+              <label style={fieldLabel}>Preferred delivery date</label>
+              <DeskSingle />
+            </div>
+            <div style={demoNote}>💡 Popover anchors directly below the input. One calendar, no presets needed.</div>
+          </div>
+        </div>
+      );
+    }
+
+    function DeskRangePage() {
+      const [opt, setOpt] = useState("A");
+      return (
+        <div>
+          <div style={badge}>Scenario B — Date range (standalone)</div>
+          <h2 style={demoH}>Select a date range</h2>
+          <p style={demoSub}>Use case: invoice download, reporting. Toggle between the two approaches below.</p>
+          <div style={{ display: "flex", gap: 0, marginBottom: 16, border: "1px solid #ddd", borderRadius: 6, overflow: "hidden", width: "fit-content" }}>
+            {["A", "B"].map(o => (
+              <button key={o} onClick={() => setOpt(o)} style={{ padding: "7px 20px", border: "none", background: opt === o ? "#0078AB" : "white", color: opt === o ? "white" : "#555", fontFamily: "inherit", fontSize: 12, fontWeight: 600, cursor: "pointer", borderRight: o === "A" ? "1px solid #ddd" : "none" }}>
+                Option {o}
+              </button>
+            ))}
+          </div>
+          {opt === "A" && (
+            <div style={demoCard}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: "#1B2B3B", marginBottom: 12 }}>Show everything at once — presets + dual calendar open together</div>
+              <div style={{ display: "flex", alignItems: "flex-end", gap: 10, flexWrap: "wrap" }}>
+                <div><label style={fieldLabel}>Date range</label><DeskRange presets={INV_PRESETS} /></div>
+                <div><label style={fieldLabel}>File type</label><select style={selStyle}><option>PDF</option><option>CSV</option></select></div>
+                <div><label style={fieldLabel}>Invoice type</label><select style={selStyle}><option>Invoice by Charge</option><option>Invoice by Order</option></select></div>
+                <button style={{ ...applyBtn, height: 34, padding: "0 14px", fontSize: 13 }}>⬇ Download</button>
+              </div>
+              <div style={demoNote}>💡 Trigger opens a single panel: preset list on the left, dual calendar on the right. Selecting any preset immediately highlights the range in the calendar. Calendar is always visible — no extra step.</div>
+            </div>
+          )}
+          {opt === "B" && (
+            <div style={demoCard}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: "#1B2B3B", marginBottom: 12 }}>Progressive disclosure — preset list first, calendar only if Custom Range is selected</div>
+              <div style={{ display: "flex", alignItems: "flex-end", gap: 10, flexWrap: "wrap" }}>
+                <div><label style={fieldLabel}>Date range</label><DeskRangeB presets={INV_PRESETS} /></div>
+                <div><label style={fieldLabel}>File type</label><select style={selStyle}><option>PDF</option><option>CSV</option></select></div>
+                <div><label style={fieldLabel}>Invoice type</label><select style={selStyle}><option>Invoice by Charge</option><option>Invoice by Order</option></select></div>
+                <button style={{ ...applyBtn, height: 34, padding: "0 14px", fontSize: 13 }}>⬇ Download</button>
+              </div>
+              <div style={demoNote}>💡 Trigger opens a compact preset list. Selecting "Custom range ›" replaces the list with the dual calendar. Cancel or "← Back to presets" returns to the list.</div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    function DeskFiltersPage() {
+      const ORDERS = [
+        { dt: "Apr 9, 2026", num: "26841365", by: "Jake the Dog", tot: "$983.29" },
+        { dt: "Mar 14, 2026", num: "26734891", by: "Finn the Human", tot: "$2,140.00" },
+        { dt: "Feb 28, 2026", num: "26612047", by: "Dee Dee", tot: "$478.50" },
+      ];
+      return (
+        <div>
+          <div style={badge}>Scenario C — Range inside filter bar</div>
+          <h2 style={demoH}>Inline filter controls</h2>
+          <p style={demoSub}>Use case: order history. The date range picker is one of several inline filter controls on desktop — each has its own trigger.</p>
+          <div style={demoCard}>
+            <div style={{ display: "flex", alignItems: "flex-end", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
+              <div style={{ position: "relative", display: "flex" }}>
+                <input placeholder="Items, PO # or order #" style={{ padding: "6px 30px 6px 9px", border: "1px solid #ddd", borderRadius: 5, fontFamily: "inherit", fontSize: 12, width: 195, height: 34 }} />
+                <button style={{ position: "absolute", right: 0, top: 0, height: "100%", width: 30, background: "#0078AB", border: "none", borderRadius: "0 5px 5px 0", cursor: "pointer", color: "white", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                  <svg width={12} height={12} viewBox="0 0 24 24" fill="none"><circle cx={11} cy={11} r={8} stroke="white" strokeWidth={2} /><path d="m21 21-4.35-4.35" stroke="white" strokeWidth={2} strokeLinecap="round" /></svg>
+                </button>
+              </div>
+              <DeskRange presets={ORDER_PRESETS} />
+              <select style={selStyle}><option>Most Recent</option><option>Most Ordered</option><option>Brand</option></select>
+            </div>
+            <div style={{ border: "1px solid #eee", borderRadius: 6, overflow: "hidden" }}>
+              {ORDERS.map(o => (
+                <div key={o.num} style={{ display: "flex", padding: "10px 12px", borderBottom: "1px solid #f0f0f0", background: "white" }}>
+                  <div style={{ flex: 1 }}><div style={{ fontSize: 9, fontWeight: 700, textTransform: "uppercase", color: "#999", letterSpacing: .4 }}>Order placed</div><div style={{ fontSize: 12, color: "#1B2B3B", fontWeight: 500, marginTop: 1 }}>{o.dt}</div></div>
+                  <div style={{ flex: 1 }}><div style={{ fontSize: 9, fontWeight: 700, textTransform: "uppercase", color: "#999", letterSpacing: .4 }}>Order #</div><div style={{ fontSize: 12, color: "#0078AB", fontWeight: 500, marginTop: 1 }}>{o.num}</div></div>
+                  <div style={{ flex: 1 }}><div style={{ fontSize: 9, fontWeight: 700, textTransform: "uppercase", color: "#999", letterSpacing: .4 }}>Placed by</div><div style={{ fontSize: 12, color: "#1B2B3B", fontWeight: 500, marginTop: 1 }}>{o.by}</div></div>
+                  <div style={{ flex: 1 }}><div style={{ fontSize: 9, fontWeight: 700, textTransform: "uppercase", color: "#999", letterSpacing: .4 }}>Total</div><div style={{ fontSize: 12, color: "#1B2B3B", fontWeight: 700, marginTop: 1 }}>{o.tot}</div></div>
+                </div>
+              ))}
+            </div>
+            <div style={demoNote}>💡 Same DeskRange component reused inline. Each filter is its own independent trigger/dropdown.</div>
+          </div>
+        </div>
+      );
+    }
+
+    // ─── Mobile Demo Pages ────────────────────────────────────────────────────
+    function MobSinglePage() {
+      const [open, setOpen] = useState(false);
+      const [sel, setSel] = useState(null);
+      return (
+        <>
+          <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column" }}>
+            <div style={mobPageHd}>Schedule delivery</div>
+            <div style={{ padding: 12 }}>
+              <label style={mobLabel}>Preferred delivery date</label>
+              <div onClick={() => setOpen(true)} style={mobInput}>
+                <CalIcon />
+                <span style={{ flex: 1, fontSize: 12, color: sel ? "#1B2B3B" : "#aaa" }}>{sel ? fmt(sel) : "MM/DD/YYYY"}</span>
+              </div>
+              {sel && <div style={{ marginTop: 5, fontSize: 10, color: "#2F855A" }}>✓ {fmt(sel)} selected</div>}
+              <div style={mobHint}>Full-screen overlay → single calendar → Done button</div>
+            </div>
+          </div>
+          {open && <MobSingle onClose={() => setOpen(false)} onSelect={d => setSel(d)} />}
+        </>
+      );
+    }
+
+    function MobRangePage() {
+      const [open, setOpen] = useState(false);
+      const [preset, setPreset] = useState("thisMonth");
+      const [s, setS] = useState(() => getPresetRange("thisMonth").s);
+      const [e, setE] = useState(() => getPresetRange("thisMonth").e);
+      const txt = preset === "all" ? "All Orders" : (s && e ? `${fmt(s)} – ${fmt(e)}` : "Select range");
+      return (
+        <>
+          <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column" }}>
+            <div style={mobPageHd}>Download invoices</div>
+            <div style={{ padding: 12 }}>
+              <div style={{ marginBottom: 10 }}>
+                <label style={mobLabel}>Date range</label>
+                <div onClick={() => setOpen(true)} style={mobInput}>
+                  <CalIcon />
+                  <span style={{ flex: 1, fontSize: 12, color: s && e ? "#1B2B3B" : "#aaa" }}>{txt}</span>
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+                <div style={{ flex: 1 }}>
+                  <label style={mobLabel}>File type</label>
+                  <select style={{ width: "100%", padding: "7px 9px", border: "1px solid #ddd", borderRadius: 5, fontFamily: "inherit", fontSize: 12 }}><option>PDF</option></select>
+                </div>
+                <div style={{ flex: 2 }}>
+                  <label style={mobLabel}>Invoice type</label>
+                  <select style={{ width: "100%", padding: "7px 9px", border: "1px solid #ddd", borderRadius: 5, fontFamily: "inherit", fontSize: 12 }}><option>Invoice by Charge</option></select>
+                </div>
+              </div>
+              <button style={{ ...applyBtn, width: "100%", padding: 10, fontSize: 12 }}>⬇ DOWNLOAD</button>
+              <div style={mobHint}>Full-screen overlay → preset chips + single calendar → Apply</div>
+            </div>
+          </div>
+          {open && <MobRange onClose={() => setOpen(false)} onApply={(p, st, en) => { setPreset(p); setS(st); setE(en); }} initPreset={preset} presets={INV_PRESETS} />}
+        </>
+      );
+    }
+
+    function MobFiltersPage() {
+      const [open, setOpen] = useState(false);
+      const ORDERS = [
+        { dt: "Apr 9, 2026", num: "26841365", by: "Jake the Dog", tot: "$983.29" },
+        { dt: "Mar 14, 2026", num: "26734891", by: "Finn the Human", tot: "$2,140.00" },
+      ];
+      return (
+        <>
+          <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column" }}>
+            <div style={mobPageHd}>Order history</div>
+            <div style={{ padding: 12 }}>
+              <div style={{ display: "flex", marginBottom: 10 }}>
+                <input placeholder="Items, PO # or order #" style={{ flex: 1, padding: "8px 10px", border: "1px solid #ddd", borderRadius: "5px 0 0 5px", fontFamily: "inherit", fontSize: 12 }} />
+                <button style={{ background: "#0078AB", border: "none", padding: "0 10px", borderRadius: "0 5px 5px 0", cursor: "pointer", color: "white", display: "flex", alignItems: "center" }}>
+                  <svg width={12} height={12} viewBox="0 0 24 24" fill="none"><circle cx={11} cy={11} r={8} stroke="white" strokeWidth={2} /><path d="m21 21-4.35-4.35" stroke="white" strokeWidth={2} strokeLinecap="round" /></svg>
+                </button>
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                <span style={{ fontSize: 11, color: "#999" }}>4 items</span>
+                <button onClick={() => setOpen(true)} style={{ display: "flex", alignItems: "center", gap: 4, padding: "5px 10px", background: "white", border: "1px solid #ddd", borderRadius: 5, cursor: "pointer", fontSize: 11, fontFamily: "inherit", fontWeight: 600 }}>
+                  <svg width={11} height={11} viewBox="0 0 24 24" fill="none"><path d="M3 6h18M7 12h10M11 18h2" stroke="currentColor" strokeWidth={2} strokeLinecap="round" /></svg>
+                  Filter & sort
+                </button>
+              </div>
+              {ORDERS.map(o => (
+                <div key={o.num} style={{ background: "white", border: "1px solid #eee", borderRadius: 6, padding: "9px 10px", marginBottom: 6 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between" }}>
+                    <span style={{ fontSize: 10, color: "#aaa" }}>{o.dt}</span>
+                    <span style={{ fontSize: 10, color: "#0078AB", fontWeight: 700 }}>{o.num}</span>
+                  </div>
+                  <div style={{ fontSize: 11, color: "#666", margin: "3px 0" }}>By: {o.by}</div>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: "#1B2B3B" }}>{o.tot}</div>
+                </div>
+              ))}
+              <div style={mobHint}>Filter & sort btn → full-screen modal → "Custom range" → nested date view slides in → Apply returns to filter list</div>
+            </div>
+          </div>
+          {open && <MobFilter onClose={() => setOpen(false)} />}
+        </>
+      );
+    }
+
+    // ─── Shared styles ────────────────────────────────────────────────────────
+    const diStyle = { display: "flex", alignItems: "center", gap: 7, padding: "6px 10px", background: "white", border: "1px solid #ddd", borderRadius: 5, cursor: "pointer", minWidth: 160, color: "#333", height: 34, userSelect: "none" };
+    const popBase = { position: "absolute", top: "calc(100% + 5px)", left: 0, background: "white", border: "1px solid #e0e0e0", borderRadius: 10, boxShadow: "0 4px 20px rgba(0,0,0,.12)", zIndex: 200 };
+    const applyBtn = { background: "#0078AB", color: "white", border: "none", padding: "6px 14px", borderRadius: 5, cursor: "pointer", fontWeight: 600, fontSize: 12, fontFamily: "inherit" };
+    const cancelBtn = { background: "white", color: "#333", border: "1px solid #ddd", padding: "6px 14px", borderRadius: 5, cursor: "pointer", fontSize: 12, fontFamily: "inherit" };
+    const selStyle = { padding: "6px 10px", border: "1px solid #ddd", borderRadius: 5, fontFamily: "inherit", fontSize: 12, background: "white", cursor: "pointer", height: 34, minWidth: 110 };
+    const badge = { display: "inline-block", background: "#deeef7", color: "#0078AB", fontSize: 10, fontWeight: 600, letterSpacing: .5, padding: "2px 8px", borderRadius: 3, marginBottom: 6 };
+    const demoH = { fontSize: 18, fontWeight: 700, color: "#1B2B3B", marginBottom: 4 };
+    const demoSub = { fontSize: 12, color: "#888", marginBottom: 16, lineHeight: 1.6, maxWidth: 580 };
+    const demoCard = { background: "white", border: "1px solid #e8e8e8", borderRadius: 10, padding: 18 };
+    const demoNote = { marginTop: 14, padding: "8px 10px", background: "#f9f9f9", borderRadius: 5, fontSize: 11, color: "#888", lineHeight: 1.5, borderLeft: "3px solid #0078AB" };
+    const fieldLabel = { display: "block", fontSize: 10, fontWeight: 700, letterSpacing: .6, textTransform: "uppercase", color: "#999", marginBottom: 5 };
+    const mobOverlay = { position: "absolute", top: 0, left: 0, width: "100%", height: "100%", background: "white", zIndex: 50, display: "flex", flexDirection: "column" };
+    const slideView = { position: "absolute", top: 0, left: 0, width: "100%", height: "100%", background: "white", display: "flex", flexDirection: "column", transition: "transform .22s ease", willChange: "transform" };
+    const mobHeader = { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "9px 12px", borderBottom: "1px solid #eee", flexShrink: 0 };
+    const mobTitle = { fontSize: 13, fontWeight: 700, color: "#1B2B3B" };
+    const mobBack = { background: "none", border: "none", color: "#0078AB", fontSize: 12, fontFamily: "inherit", cursor: "pointer", fontWeight: 600, padding: 3 };
+    const mobFooter = { padding: "9px 12px", borderTop: "1px solid #eee", flexShrink: 0 };
+    const mobPageHd = { background: "#1B2B3B", color: "white", padding: "9px 12px", fontSize: 13, fontWeight: 600, flexShrink: 0 };
+    const mobLabel = { display: "block", fontSize: 9, fontWeight: 700, letterSpacing: .6, textTransform: "uppercase", color: "#999", marginBottom: 4 };
+    const mobInput = { display: "flex", alignItems: "center", gap: 6, padding: "8px 10px", border: "1px solid #ddd", borderRadius: 5, background: "white", cursor: "pointer" };
+    const mobHint = { marginTop: 12, padding: "7px 9px", background: "#f5f5f5", borderLeft: "2px solid #0078AB", borderRadius: "0 4px 4px 0", fontSize: 10, color: "#666", lineHeight: 1.5 };
+    const rangePill = { background: "white", border: "1px solid #ddd", borderRadius: 4, padding: "3px 8px", fontSize: 10, fontWeight: 600, color: "#1B2B3B" };
+
+    // ─── App ──────────────────────────────────────────────────────────────────
+    const TABS = [
+      { id: "single", l: "Single date", s: "One calendar · no presets" },
+      { id: "range",  l: "Date range",  s: "Presets + dual calendar" },
+      { id: "filter", l: "Range in filters", s: "Nested within filter modal" },
+    ];
+
+    function App() {
+      const [tab, setTab] = useState("single");
+      const DESK = { single: <DeskSinglePage />, range: <DeskRangePage />, filter: <DeskFiltersPage /> };
+      const MOB  = { single: <MobSinglePage />, range: <MobRangePage />, filter: <MobFiltersPage /> };
+
+      return (
+        <div style={{ fontFamily: "system-ui, -apple-system, sans-serif", background: "#f4f6f8", minHeight: "100vh", fontSize: 13 }}>
+          <div style={{ background: "#1B2B3B", color: "white", padding: "12px 24px" }}>
+            <div style={{ fontSize: 16, fontWeight: 700 }}>Datepicker component spec</div>
+            <div style={{ fontSize: 11, opacity: .6, marginTop: 2 }}>Interactive prototype · Desktop &amp; Mobile Web · May 2026</div>
+          </div>
+          <div style={{ display: "flex", background: "white", borderBottom: "1px solid #e8e8e8", padding: "0 20px", gap: 2 }}>
+            {TABS.map(t => (
+              <button key={t.id} onClick={() => setTab(t.id)} style={{ display: "flex", flexDirection: "column", padding: "10px 14px", border: "none", background: "transparent", cursor: "pointer", borderBottom: `2px solid ${tab === t.id ? "#0078AB" : "transparent"}`, color: tab === t.id ? "#0078AB" : "#666", fontFamily: "inherit", minWidth: 140, textAlign: "left" }}>
+                <span style={{ fontSize: 13, fontWeight: 600 }}>{t.l}</span>
+                <span style={{ fontSize: 11, marginTop: 1, opacity: .7 }}>{t.s}</span>
+              </button>
+            ))}
+          </div>
+          <div style={{ display: "flex", gap: 32, padding: 24, alignItems: "flex-start" }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: .8, textTransform: "uppercase", color: "#999", marginBottom: 14 }}>Desktop</div>
+              {DESK[tab]}
+            </div>
+            <div style={{ flexShrink: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
+              <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: .8, textTransform: "uppercase", color: "#999" }}>Mobile web</div>
+              <Phone>{MOB[tab]}</Phone>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
